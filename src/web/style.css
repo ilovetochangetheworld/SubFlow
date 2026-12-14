@@ -218,3 +218,34 @@ dialog nav { padding:0 }
   .source-column { padding-left:0 }
   .row { flex-wrap:wrap }
 }
+
+/* Closeout states: sensitive outputs, object detail and validation. */
+.loading { display:flex; align-items:center; gap:12px; color:var(--sf-primary) }
+.loading strong, .loading small { display:block }
+.loading small { margin-top:3px }
+.inline-dismiss { min-height:26px; width:26px; height:26px; margin:-3px 0 -3px 8px; vertical-align:middle }
+.preview-note { padding-top:13px; padding-bottom:13px }
+.preview-note + .code { border-top:1px solid var(--sf-line); border-bottom:0; border-radius:0 0 var(--sf-radius-lg) var(--sf-radius-lg) }
+.check-status { justify-content:space-between }
+.check-status + .check-status { border-top:1px solid var(--sf-line); padding-top:11px; margin-top:-7px }
+.priority { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 14px; background:var(--sf-surface); border:1px solid var(--sf-line); border-radius:var(--sf-radius); color:var(--sf-muted); font-size:12px }
+.priority strong { color:var(--sf-ink); margin-right:4px }
+.priority span { background:var(--sf-canvas); padding:5px 8px; border-radius:5px }
+.priority b { color:var(--sf-primary); font-variant-numeric:tabular-nums }
+.roomy { width:min(600px, calc(100% - 32px)) }
+.detail-grid { background:var(--sf-canvas); border-radius:var(--sf-radius); padding:15px }
+.detail-list { border-top:1px solid var(--sf-line); padding-top:12px; gap:8px }
+.detail-list ul { display:flex; flex-direction:column; list-style:none; padding:0; margin:0 }
+.detail-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:38px; overflow-wrap:anywhere }
+.detail-list li + li { border-top:1px solid var(--sf-line) }
+.check-line { display:flex; align-items:center; min-height:38px; gap:8px; cursor:pointer }
+.check-line input { width:18px; height:18px; margin:0; accent-color:var(--sf-primary) }
+.catalog-input { white-space:pre; overflow:auto }
+@media (max-width:759px) {
+  .convert-actions > button { flex:1; white-space:nowrap }
+  .secret { min-height:126px; height:146px }
+  .priority { gap:5px; padding:8px 10px }
+  .priority span { padding:4px 6px }
+  .row.flexible .icon, .row.flexible .link { min-height:44px }
+  .row.flexible .secondary { min-height:44px }
+}

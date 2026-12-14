@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, ArrowRight, Check, ChevronRight, Cloud, CodeXml, Files, FolderOpen, Home, Layers3, LoaderCircle, LockKeyhole, LogOut, Menu, Moon, Network, RefreshCw, Send, Server, Settings2, ShieldCheck, Sun, Waypoints, X, type LucideIcon } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, Cloud, CodeXml, Files, FolderOpen, Home, Layers3, LockKeyhole, LogOut, Menu, Moon, Network, RefreshCw, Send, Server, Settings2, ShieldCheck, Sun, Waypoints, X, type LucideIcon } from 'lucide-react'
 import type { Session, Templates, Workspace } from './api'
 import { request, RequestError } from './api'
 import { Context, titles } from './context'
-import type { Page } from './context'
+import type { ErrorHandler, Page } from './context'
 import { Import, Overview, Sources } from './Import'
 import { Nodes, Rules, Groups } from './Policy'
 import { Publications, Preview } from './Output'
-import { Brand, Modal, Pane, Tip } from './primitives'
+import { Brand, Modal, Loading, Pane, Tip } from './primitives'
 import './tokens.css'
 import './style.css'
 
@@ -75,7 +75,7 @@ function App() {
     setSession({ authenticated: false, remoteEnabled: false }); setData(undefined)
     setTemplates(undefined); setPending(null); setDrawer(false); setPage('convert')
   }
-  async function run(work: () => Promise<void>, success?: string) {
+  async function run(work: () => Promise<void>, success?: string, showError?: ErrorHandler) {
     if (locked.current) return false
     locked.current = true
     setBusy(true); setError(''); setNotice('')
@@ -84,8 +84,10 @@ function App() {
       if (success) setNotice(success)
       return true
     } catch (e) {
-      if (e instanceof RequestError && e.status === 401) reset()
-      setError(e instanceof Error ? e.message : '未能完成操作，请重试。')
+      const message = e instanceof Error ? e.message : '未能完成操作，请重试。'
+      if (e instanceof RequestError && e.status === 401) { reset(); setError(message) }
+      else if (showError) showError(message)
+      else setError(message)
       return false
     } finally {
       locked.current = false
@@ -119,25 +121,25 @@ function App() {
             {error && <Tip kind="error">{error}</Tip>}
             <button className="primary wide" disabled={busy}>{busy ? '正在验证…' : '进入工作区'}<ArrowRight size={16}/></button>
           </form></> : error ? <><Tip kind="error">{error}</Tip><button className="secondary" onClick={() => run(() => load())}>重试连接</button></> :
-          <div className="actions"><LoaderCircle className="spin" size={18}/>正在连接工作区…</div>}
+          <Loading title="正在连接工作区" note="载入会话和当前配置…"/>}
       </div></Pane>
       <span className="auth-note"><LockKeyhole size={14}/>One Subscription. Every Client.</span>
     </div>
   </div>
   const reload = async () => { setData(await request<Workspace>('state')) }
   const logout = () => run(async () => { await request('logout', {}); reset() })
-  const mutate = (route: string, body: unknown, success: string, next?: Page) => run(async () => {
+  const mutate = (route: string, body: unknown, success: string, next?: Page, showError?: ErrorHandler) => run(async () => {
     const result = await request<Workspace>(route, body)
     setData(result)
     if (next) navigate(next)
-  }, success)
+  }, success, showError)
   const nav = <nav aria-label="主导航">{navigation.map(group => <section key={group.title}><h2>{group.title}</h2>
     {group.items.map(([id, Icon]) => <button key={id} disabled={busy} aria-current={id === page ? 'page' : undefined} onClick={() => go(id)}>
       <Icon size={18}/>{titles[id]}{id === 'nodes' && data.count > 0 && <span>{data.count}</span>}
     </button>)}</section>)}</nav>
-  return <Context.Provider value={{ data, templates, session, go, busy, run, mutate,
+  return <Context.Provider value={{ data, templates, session, go, busy, run, mutate, reload,
     confirm: (heading,note,action) => setPending({ title: heading, note, action }),
-    save: (settings, success, next) => mutate('settings', settings, success, next),
+    save: (settings, success, next, showError) => mutate('settings', settings, success, next, showError),
   }}>
     <div className="shell">
       <aside><div className="logo"><Brand/></div>{nav}<div className="aside-foot"><ShieldCheck size={18}/><span>私有工作区<small>单管理员模式</small></span></div></aside>
@@ -147,9 +149,10 @@ function App() {
           <div className="actions"><button className="icon" aria-label="刷新状态" disabled={busy} onClick={() => run(reload,'工作区已刷新。')}><RefreshCw size={17} className={busy?'spin':''}/></button>{toggle}
             <span className="separator"/><button className="icon" disabled={busy} onClick={logout} aria-label="退出登录"><LogOut size={18}/></button></div>
         </header>
-        <div className="content">
+        <main className="content" id="workspace-content">
           <div className="heading"><div><h1 tabIndex={-1} ref={title}>{titles[page]}</h1><p>{descriptions[page]}</p></div>
             {page === 'home' && <button className="primary" onClick={() => go('convert')}>快速转换<ArrowRight size={16}/></button>}</div>
+          {error && <Tip kind="error">{error}<button className="icon inline-dismiss" aria-label="关闭错误提示" onClick={() => setError('')}><X size={15}/></button></Tip>}
           {step >= 0 && <div className="steps" role="group" aria-label="配置流程">
             {steps.map(([p,name],i) => <button key={p} disabled={busy} aria-current={i===step?'step':undefined} onClick={() => go(p)}>
               <span className="index">{i+1}</span>{name}</button>)}
@@ -164,14 +167,14 @@ function App() {
               <div className="row"><span className="symbol"><Cloud/></span><div className="grow"><strong>远程订阅</strong><small>由部署环境的来源允许列表控制。</small></div><span className="badge">{session.remoteEnabled ? '已启用' : '未启用'}</span></div>
               <div className="row"><span className="symbol"><LockKeyhole/></span><div className="grow"><strong>管理员会话</strong><small>仅在可信设备上访问此工作区。</small></div><button className="secondary" disabled={busy} onClick={logout}>退出登录</button></div>
             </Pane><Tip>当前版本支持 VMess 输入和 Mihomo 输出。服务端设置请在部署环境中管理。</Tip></div>}
-        </div>
+        </main>
       </div>
     </div>
     {drawer && <Modal title="导航" close={() => setDrawer(false)}>{nav}</Modal>}
     {pending && <Modal title={pending.title} close={() => setPending(null)}><p>{pending.note}</p><div className="actions end">
       <button className="secondary" onClick={() => setPending(null)}>取消</button><button className="primary" onClick={() => { setPending(null); pending.action() }}>确认</button>
     </div></Modal>}
-    {(notice || error) && <div className={'toast ' + (error ? 'error' : 'ok')} role={error ? 'alert' : 'status'}>{error ? <AlertCircle size={17}/> : <Check size={17}/>}<span>{error || notice}</span>
+    {notice && <div className="toast ok" role="status"><Check size={17}/><span>{notice}</span>
       <button className="icon" onClick={() => { setNotice(''); setError('') }} aria-label="关闭提示"><X size={15}/></button></div>}
   </Context.Provider>
 }

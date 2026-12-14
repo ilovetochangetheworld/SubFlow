@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronRight, Lock, Pencil, Plus, Server, Trash2 } from 'lucide-react'
-import type { Rule, Settings } from './api'
+import type { Rule, RuleCatalog, Settings } from './api'
 import { templateNames, targetNames, useWorkspace } from './context'
-import { Empty, Pane, Tip, masked } from './primitives'
+import { Empty, Modal, Pane, Tip, formatDate, masked } from './primitives'
 
 export function Nodes() {
   const { data, go, save, busy } = useWorkspace()
@@ -78,24 +78,88 @@ function Inspector() {
   const q = value.trim().toLowerCase().replace(/\.$/, '')
   const valid = q.length <= 253 && !q.includes(':') && (ipv4(q) !== null || (!/^[.0-9]+$/.test(q) && q.split('.').every(s => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))))
   const custom = data.settings.rules.map(r => [r.type,r.value,r.target].join(','))
-  const lines = [...custom, ...templates[data.settings.template]]
+  const catalog = data.ruleCatalog?.enabled ? data.ruleCatalog.rules.map(r => [r.type,r.value,r.target].join(',')) : []
+  const lines = [...custom, ...catalog, ...templates[data.settings.template]]
   const idx = lines.findIndex(line => matchRule(q,line))
   const hit = lines[idx]?.split(',')
   const target = hit?.[hit[0] === 'MATCH' ? 1 : 2] as Rule['target']
+  const origin = idx < custom.length ? '自定义规则 ' + (idx + 1)
+    : idx < custom.length + catalog.length ? '规则库规则 ' + (idx + 1 - custom.length)
+    : hit?.[0] === 'MATCH' ? '兜底规则' : '模板规则 ' + (idx + 1 - custom.length - catalog.length)
   return <Pane title="规则检查器" action={<span className="badge">本地推演</span>}>
     <div className="pad stack"><label>域名或 IPv4 地址<input placeholder="www.example.org" value={value} onChange={e => setValue(e.target.value)} autoComplete="off" spellCheck={false}/></label>
-      {q && (valid && hit ? <Tip kind="ok"><b>{idx < custom.length ? '自定义规则 ' + (idx + 1) : '模板规则 ' + (idx + 1 - custom.length)} · {targetNames[target]}</b><br/>{hit[0]} {hit[0] !== 'MATCH' && hit[1]}</Tip> : <Tip kind="warn">请输入域名或 IPv4 地址，不带协议、路径或端口。</Tip>)}
-      <p>按当前规则顺序匹配，不发起 DNS 查询或网络连接。客户端的实际结果以运行环境为准。</p></div>
+      {q && (valid && hit ? <Tip kind="ok"><b>{origin} · {targetNames[target]}</b><br/>{hit[0]} {hit[0] !== 'MATCH' && hit[1]}</Tip> : <Tip kind="warn">请输入域名或 IPv4 地址，不带协议、路径或端口。</Tip>)}
+      <p>仅按已保存规则推演首个命中项，不发起 DNS 查询或网络连接。客户端的实际结果以运行环境为准。</p></div>
   </Pane>
+}
+
+function parseCatalog(text: string): Rule[] {
+  const rules: Rule[] = []
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return
+    const [type, value, target, ...extra] = line.split(',').map(field => field.trim())
+    if (extra.length || !value || !Object.hasOwn(ruleNames, type) || !Object.hasOwn(targetNames, target)) {
+      throw new Error('第 ' + (i + 1) + ' 行格式无效。请按“类型,匹配值,目标”填写。')
+    }
+    if (rules.length >= 200) throw new Error('规则库最多支持 200 条规则。')
+    rules.push({ type: type as Rule['type'], value, target: target as Rule['target'] })
+  })
+  return rules
+}
+const catalogText = (rules: Rule[]) => rules.map(r => [r.type, r.value, r.target].join(',')).join('\n')
+
+function CatalogEditor({ catalog, close }: { catalog: RuleCatalog; close: () => void }) {
+  const { busy, mutate, reload, run } = useWorkspace()
+  const [revision, setRevision] = useState(catalog.revision)
+  const [text, setText] = useState(catalogText(catalog.rules))
+  const [enabled, setEnabled] = useState(catalog.enabled)
+  const [error, setError] = useState('')
+  const stale = catalog.revision !== revision
+  async function save() {
+    setError('')
+    try {
+      const rules = parseCatalog(text)
+      if (enabled && !rules.length) throw new Error('启用规则库前至少添加一条规则。')
+      if (stale) throw new Error('规则库已被更新，请查看最新版后重试。')
+      if (await mutate('rule-catalog', { revision, enabled, rules }, '规则库已保存。', undefined, setError)) close()
+      else await run(reload, undefined, () => {})
+    } catch (e) { setError(e instanceof Error ? e.message : '规则库无法保存。') }
+  }
+  return <Modal title="编辑规则库" close={close} busy={busy} roomy>
+    <form className="stack" onSubmit={e => { e.preventDefault(); void save() }}>
+      <p>每行一条规则，按“类型,匹配值,目标”书写。不支持 MATCH 或远程规则订阅。</p>
+      <label>规则库内容<textarea className="catalog-input" disabled={busy} spellCheck={false} autoCapitalize="off"
+        placeholder="DOMAIN-SUFFIX,example.invalid,DIRECT" value={text} rows={8} maxLength={120_000}
+        aria-invalid={!!error} aria-describedby={error ? 'catalog-error' : 'catalog-help'}
+        onChange={e => { setText(e.target.value); setError('') }}/></label>
+      <p id="catalog-help">类型：DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、IP-CIDR。目标：DIRECT、REJECT、PROXY。</p>
+      <label className="check-line"><input type="checkbox" checked={enabled} disabled={busy} onChange={e => { setEnabled(e.target.checked); setError('') }}/>启用规则库</label>
+      {stale && <Tip kind="warn">已保存版本更新到 v{catalog.revision}。载入最新版会覆盖此处的草稿，请先复制需要保留的内容。</Tip>}
+      {error && <div id="catalog-error"><Tip kind="error">{error}</Tip></div>}
+      <div className="actions end">
+        <button type="button" className="plain" disabled={busy} onClick={close}>取消</button>
+        {stale && <button type="button" className="secondary" disabled={busy} onClick={() => {
+          setRevision(catalog.revision); setText(catalogText(catalog.rules)); setEnabled(catalog.enabled); setError('')
+        }}>载入最新版</button>}
+        <button className="primary" disabled={busy || stale}>保存规则库</button>
+      </div>
+    </form>
+  </Modal>
 }
 
 export function Rules() {
   const { data, go, busy, save, templates, confirm } = useWorkspace()
   const options = data.settings
   const rules = options.rules
+  const catalog = data.ruleCatalog
   const [edit, setEdit] = useState<number|null>(null)
   const [rule, setRule] = useState<Rule>(emptyRule)
-  const update = (list: Rule[]) => save({ ...options, rules: list }, '分流规则已保存。')
+  const [ruleError, setRuleError] = useState('')
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const update = (list: Rule[], showError?: (message: string) => void) => save({ ...options, rules: list }, '分流规则已保存。', undefined, showError)
+  function openEditor(index: number) {
+    setRule(index < 0 ? emptyRule : rules[index]); setRuleError(''); setEdit(index)
+  }
   function move(i: number, offset: number) {
     const result = rules.slice()
     result.splice(i + offset, 0, ...result.splice(i, 1))
@@ -107,30 +171,48 @@ export function Rules() {
         <button className="template" key={id} disabled={busy} aria-pressed={id === options.template} onClick={() => save({ ...options, template: id }, '已切换分流模板。')}>
           <strong>{templateNames[id]}{id === options.template && <Check size={16}/>}</strong><small>{explanations[id]}</small>
         </button>)}</div></Pane>
+    <div className="priority" role="group" aria-label="规则优先顺序"><strong>匹配顺序</strong>
+      <span><b>01</b> 自定义</span><ChevronRight size={12}/><span><b>02</b> 规则库{catalog?.enabled ? '' : '（关闭）'}</span><ChevronRight size={12}/><span><b>03</b> 模板及兜底</span>
+    </div>
     <div className="cols wide-left"><div className="stack">
-      <Pane title={'自定义规则 · ' + rules.length} action={<button className="secondary compact" disabled={busy || edit !== null} onClick={() => { setEdit(-1); setRule(emptyRule) }}><Plus size={15}/>添加规则</button>}>
-        {edit !== null && <form className="pad stack subrow" onSubmit={async e => {
-          e.preventDefault()
-          const list = rules.slice()
-          if (edit < 0) list.push(rule); else list[edit] = rule
-          if (await update(list)) setEdit(null)
-        }}>
-          <div className="form-row"><label>匹配方式<select value={rule.type} onChange={e => setRule({ ...rule, type: e.target.value as Rule['type'] })}>
-            {(Object.keys(ruleNames) as Rule['type'][]).map(id => <option key={id} value={id}>{ruleNames[id]}</option>)}</select></label>
-            <label>匹配值<input required autoFocus value={rule.value} onChange={e => setRule({ ...rule, value: e.target.value })} placeholder={rule.type === 'IP-CIDR' ? '192.0.2.0/24' : 'example.org'}/></label>
-            <label>目标<select value={rule.target} onChange={e => setRule({ ...rule, target: e.target.value as Rule['target'] })}>
-              {(Object.keys(targetNames) as Rule['target'][]).map(id => <option key={id} value={id}>{targetNames[id]}</option>)}</select></label></div>
-          <div className="actions end"><button className="plain" type="button" onClick={() => setEdit(null)}>取消</button><button className="primary" disabled={busy || !rule.value.trim()}>保存规则</button></div>
-        </form>}
-        {!rules.length && edit === null && <Empty title="沿用模板规则" note="添加需要优先处理的域名或网段。自定义规则会先于模板生效。"/>}
+      <Pane title={'自定义规则 · ' + rules.length} action={<button className="secondary compact" disabled={busy} onClick={() => openEditor(-1)}><Plus size={15}/>添加规则</button>}>
+        {!rules.length && <Empty title="沿用默认匹配顺序" note="添加需要优先处理的域名或网段。自定义规则先于规则库和模板生效。"/>}
         {rules.map((r, i) => <div key={i} className="row flexible"><span className="index">{i+1}</span><div className="grow"><strong>{r.value}</strong><small>{ruleNames[r.type]} · {targetNames[r.target]}</small></div>
-          <div className="actions tight"><button className="icon" aria-label={'上移规则 ' + (i+1)} disabled={busy || edit !== null || !i} onClick={() => move(i,-1)}><ArrowUp size={16}/></button>
-            <button className="icon" aria-label={'下移规则 ' + (i+1)} disabled={busy || edit !== null || i === rules.length - 1} onClick={() => move(i,1)}><ArrowDown size={16}/></button>
-            <button className="icon" aria-label={'编辑规则 ' + (i+1)} disabled={busy || edit !== null} onClick={() => { setRule(r); setEdit(i) }}><Pencil size={15}/></button>
-            <button className="icon danger" aria-label={'删除规则 ' + (i+1)} disabled={busy || edit !== null} onClick={() => confirm('删除此规则？','下一个匹配项将接管对应流量。', () => { void update(rules.filter((_, j) => i !== j)) })}><Trash2 size={15}/></button></div></div>)}
-        <details><summary>查看模板规则（{templates[options.template].length}）</summary><pre className="code">{templates[options.template].join('\n')}</pre></details>
+          <div className="actions tight"><button className="icon" aria-label={'上移规则 ' + (i+1)} disabled={busy || !i} onClick={() => move(i,-1)}><ArrowUp size={16}/></button>
+            <button className="icon" aria-label={'下移规则 ' + (i+1)} disabled={busy || i === rules.length - 1} onClick={() => move(i,1)}><ArrowDown size={16}/></button>
+            <button className="icon" aria-label={'编辑规则 ' + (i+1)} disabled={busy} onClick={() => openEditor(i)}><Pencil size={15}/></button>
+            <button className="icon danger" aria-label={'删除规则 ' + (i+1)} disabled={busy} onClick={() => confirm('删除此规则？','下一个匹配项将接管对应流量。', () => { void update(rules.filter((_, j) => i !== j)) })}><Trash2 size={15}/></button></div></div>)}
       </Pane>
+      {catalog && <Pane title="规则库" action={<button className="secondary compact" disabled={busy} onClick={() => setCatalogOpen(true)}><Pencil size={15}/>编辑规则库</button>}>
+        <div className="pad stack">
+          <div className="actions"><span className={'badge ' + (catalog.enabled ? 'good' : '')}>{catalog.enabled ? '已启用' : '未启用'}</span><span className="badge">v{catalog.revision}</span><span>{catalog.rules.length} 条</span>{catalog.updatedAt && <small>更新于 {formatDate(catalog.updatedAt)}</small>}</div>
+          <p>{catalog.rules.length ? '规则库按保存顺序运行，自定义规则仍优先。' : '把需要复用的一组规则放在这里。规则库可独立启停。'}</p>
+        </div>
+        {catalog.rules.length > 0 && <details><summary>查看规则库内容（{catalog.rules.length}）</summary><pre className="code" tabIndex={0}>{catalogText(catalog.rules)}</pre></details>}
+      </Pane>}
+      <Pane title="模板及兜底"><details><summary>查看模板规则（{templates[options.template].length}）</summary><pre className="code" tabIndex={0}>{templates[options.template].join('\n')}</pre></details></Pane>
     </div><Inspector/></div>
+    {edit !== null && <Modal title={edit < 0 ? '添加规则' : '编辑规则'} close={() => setEdit(null)} busy={busy} roomy>
+      <form className="stack" onSubmit={async e => {
+        e.preventDefault()
+        const list = rules.slice()
+        const candidate = { ...rule, value: rule.value.trim() }
+        if (edit < 0) list.push(candidate); else list[edit] = candidate
+        setRuleError('')
+        if (await update(list, setRuleError)) setEdit(null)
+      }}>
+        <p>更靠前的规则优先。{edit < 0 ? '新规则添加到自定义列表末尾，可保存后调整顺序。' : '修改不会改变这条规则的顺序。'}</p>
+        <div className="form-row"><label>匹配方式<select disabled={busy} value={rule.type} onChange={e => { setRule({ ...rule, type: e.target.value as Rule['type'] }); setRuleError('') }}>
+          {(Object.keys(ruleNames) as Rule['type'][]).map(id => <option key={id} value={id}>{ruleNames[id]}</option>)}</select></label>
+          <label>匹配值<input required disabled={busy} autoFocus aria-invalid={!!ruleError} aria-describedby={ruleError ? 'rule-error' : undefined}
+            value={rule.value} onChange={e => { setRule({ ...rule, value: e.target.value }); setRuleError('') }} placeholder={rule.type === 'IP-CIDR' ? '192.0.2.0/24' : 'example.org'}/></label>
+          <label>目标<select disabled={busy} value={rule.target} onChange={e => { setRule({ ...rule, target: e.target.value as Rule['target'] }); setRuleError('') }}>
+            {(Object.keys(targetNames) as Rule['target'][]).map(id => <option key={id} value={id}>{targetNames[id]}</option>)}</select></label></div>
+        {ruleError && <div id="rule-error"><Tip kind="error">{ruleError}</Tip></div>}
+        <div className="actions end"><button className="plain" type="button" disabled={busy} onClick={() => setEdit(null)}>取消</button><button className="primary" disabled={busy || !rule.value.trim()}>保存规则</button></div>
+      </form>
+    </Modal>}
+    {catalogOpen && catalog && <CatalogEditor catalog={catalog} close={() => setCatalogOpen(false)}/>}
     <div className="actions end"><button className="primary" onClick={() => go('preview')}>配置预览<ArrowRight size={16}/></button></div>
   </div>
 }

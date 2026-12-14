@@ -5,6 +5,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {once} from 'node:events'
+import {setTimeout as delay} from 'node:timers/promises'
 import {createApp} from '../src/server/app.ts'
 import {openStore} from '../src/server/store.ts'
 import {allowedURL,publicAddress} from '../src/server/remote.ts'
@@ -68,9 +69,12 @@ test('login, ephemeral conversion, remote fallback, aggregation, live publishing
   assert.equal(state.count,3);assert.equal(state.duplicateCount,5);assert.equal(JSON.stringify(state).includes('source.example.org'),false)
   const upstream='sources/'+state.sources[1].id
   remote='offline';assert.equal((await call(upstream+'/refresh',{})).status,400)
-  assert.deepEqual(await call('state').then(r=>r.json()),state)
+  const failed=await call('state').then(r=>r.json())
+  assert.equal(failed.yaml,state.yaml)
+  assert.equal(failed.sources[1].refreshStatus,'error')
+  assert.equal(failed.sources[1].updatedAt,state.sources[1].updatedAt)
   remote='not valid';assert.equal((await call(upstream+'/refresh',{})).status,400)
-  assert.deepEqual(await call('state').then(r=>r.json()),state)
+  assert.equal((await call('state').then(r=>r.json())).yaml,state.yaml)
   remote=demo().split('\n')[0];assert.equal((await call(upstream+'/refresh',{})).status,200)
   assert.equal((await call(upstream+'/toggle',{})).status,200)
   const pub=await call('publications',{name:'demo'}).then(r=>r.json())
@@ -90,4 +94,140 @@ test('login, ephemeral conversion, remote fallback, aggregation, live publishing
   assert.ok((await call('export',{}).then(r=>r.json())).yaml.includes(sample.uuid))
   assert.equal((await call('settings',{...defaults,group:'DIRECT'})).status,400)
   assert.equal((await call('logout',{})).status,200);assert.equal((await call('state')).status,401)
+})
+
+async function fixtureOrigin(){
+  const probe=createServer()
+  probe.listen(0,'127.0.0.1');await once(probe,'listening')
+  const port=(probe.address() as AddressInfo).port
+  probe.close();await once(probe,'close')
+  return {port,origin:'http://127.0.0.1:'+port}
+}
+
+test('catalog validation, stale revisions and optional ordered application preserve the last good revision',async t=>{
+  const password=randomBytes(20).toString('hex'),{port,origin}=await fixtureOrigin()
+  const app=createApp({origin,password,key:randomBytes(32),db:':memory:',hosts:new Set()})
+  app.listen(port,'127.0.0.1');await once(app,'listening')
+  t.after(()=>{app.closeAllConnections();app.close()})
+  let cookie=''
+  const call=(route:string,body?:unknown)=>fetch(origin+'/api/'+route,{
+    headers:{cookie,origin,connection:'close','content-type':'application/json'},method:body===undefined?'GET':'POST',body:JSON.stringify(body)
+  })
+  const local={type:'DOMAIN',value:'override.example.org',target:'DIRECT'}
+  const catalog={type:'DOMAIN',value:'fixture.example.org',target:'PROXY'}
+  const payload={revision:0,enabled:true,rules:[catalog]}
+  assert.equal((await call('rule-catalog',payload)).status,401)
+  const login=await call('login',{password}); cookie=login.headers.get('set-cookie')!.split(';')[0]
+  const fresh=await call('state').then(r=>r.json())
+  assert.deepEqual(fresh.ruleCatalog,{revision:0,enabled:false,updatedAt:null,rules:[]})
+  assert.equal((await call('sources',{kind:'local',name:'catalog fixture',input:demo()})).status,200)
+  assert.equal((await call('settings',{...defaults,rules:[local]})).status,200)
+  const published=await call('publications',{name:'catalog fixture'}).then(r=>r.json())
+  const saved=await call('rule-catalog',payload).then(r=>r.json())
+  assert.equal(saved.ruleCatalog.revision,1)
+  assert.equal(saved.ruleCatalog.enabled,true)
+  assert.ok(saved.ruleCatalog.updatedAt)
+  assert.match(saved.yaml,/override\.example\.org[\s\S]+fixture\.example\.org[\s\S]+MATCH/)
+  const good=await fetch(published.url).then(r=>r.text())
+  assert.match(good,/override\.example\.org[\s\S]+fixture\.example\.org[\s\S]+MATCH/)
+  assert.equal((await call('rule-catalog',payload)).status,400)
+  assert.equal((await call('rule-catalog',{...payload,revision:1,rules:[catalog,{...catalog,value:'FIXTURE.EXAMPLE.ORG'}]})).status,400)
+  assert.equal((await call('rule-catalog',{...payload,revision:1,rules:[{...catalog,value:'fixture.example.org EXTRA'}]})).status,400)
+  assert.equal((await call('rule-catalog',{...payload,revision:1,rules:[]})).status,400)
+  assert.equal(await fetch(published.url).then(r=>r.text()),good)
+  assert.deepEqual((await call('state').then(r=>r.json())).ruleCatalog,saved.ruleCatalog)
+  const ephemeral=await call('convert',{input:demo(),settings:defaults}).then(r=>r.json())
+  assert.match(ephemeral.yaml,/DOMAIN,fixture\.example\.org,Proxy/)
+  assert.match((await call('export',{input:demo(),catalogRevision:ephemeral.ruleCatalog.revision}).then(r=>r.json())).yaml,/fixture\.example\.org/)
+  const off=await call('rule-catalog',{...payload,revision:1,enabled:false}).then(r=>r.json())
+  assert.equal(off.ruleCatalog.revision,2)
+  assert.deepEqual(off.ruleCatalog.rules,[catalog])
+  assert.equal((await call('export',{input:demo(),catalogRevision:ephemeral.ruleCatalog.revision})).status,400)
+  assert.doesNotMatch(await fetch(published.url).then(r=>r.text()),/fixture\.example\.org/)
+})
+
+test('opt-in refresh runs on time, retains last good data, pauses, and resumes settings after restart',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'sf-timer-'))
+  t.after(()=>rmSync(dir,{force:true,recursive:true}))
+  const password=randomBytes(20).toString('hex'),key=randomBytes(32),{port,origin}=await fixtureOrigin()
+  const url='https://upstream.example.org/list',db=join(dir,'timer.sqlite')
+  let time=Date.parse('2026-01-01T00:00:00Z'), attempts=0, sample=demo()
+  let hold:Promise<void>|undefined
+  const opts={origin,password,key,db,hosts:new Set(['upstream.example.org']),refreshTickMs:10,clock:()=>time,
+    upstream:async(input:string)=>{assert.equal(input,url);attempts++;await hold;return sample}}
+  let app=createApp(opts)
+  const open=async()=>{app.listen(port,'127.0.0.1');await once(app,'listening')}
+  const close=()=>new Promise<void>((resolve,reject)=>{app.close(err=>err?reject(err):resolve());app.closeAllConnections()})
+  await open()
+  t.after(async()=>{if(app.listening)await close()})
+  let cookie=''
+  const call=(route:string,body?:unknown)=>fetch(origin+'/api/'+route,{
+    headers:{cookie,origin,connection:'close','content-type':'application/json'},method:body===undefined?'GET':'POST',body:JSON.stringify(body)
+  })
+  const login=async()=>{const result=await call('login',{password});cookie=result.headers.get('set-cookie')!.split(';')[0]}
+  const waitFor=async(test:()=>Promise<boolean>|boolean)=>{
+    for(let i=0;i<150;i++){if(await test())return;await delay(15)}
+    assert.fail('scheduled refresh state did not settle')
+  }
+  await login()
+  const initial=await call('sources',{kind:'remote',name:'timed fixture',input:url}).then(r=>r.json())
+  const route='sources/'+initial.sources[0].id
+  const get=async()=>(await call('state').then(r=>r.json())).sources[0]
+  assert.equal(initial.sources[0].refreshMinutes,0)
+  assert.equal(initial.sources[0].nextRefreshAt,null)
+  assert.equal(initial.sources[0].refreshStatus,'ok')
+  assert.equal(JSON.stringify(initial).includes(url),false)
+  time+=24*3_600_000
+  await delay(40)
+  assert.equal(attempts,1)
+  assert.equal((await call(route+'/schedule',{minutes:1})).status,400)
+  const due=await call(route+'/schedule',{minutes:60}).then(r=>r.json())
+  assert.equal(due.sources[0].nextRefreshAt,new Date(time+3_600_000).toISOString())
+  assert.equal(due.sources[0].refreshMinutes,60)
+  const published=await call('publications',{name:'timed fixture'}).then(r=>r.json())
+  const good=await fetch(published.url).then(r=>r.text())
+  time+=3_600_000-1
+  await delay(40)
+  assert.equal(attempts,1)
+  sample='not a valid subscription';time++
+  await waitFor(async()=>((await get()).refreshStatus==='error'))
+  assert.equal(attempts,2)
+  assert.equal((await get()).updatedAt,initial.sources[0].updatedAt)
+  assert.equal((await get()).lastAttemptAt,new Date(time).toISOString())
+  assert.equal(await fetch(published.url).then(r=>r.text()),good)
+  // Valid source content that fails the active publish filter also leaves the previous export intact.
+  sample=demo().split('\n')[1]
+  assert.equal((await call('settings',{...defaults,filter:'Tokyo'})).status,200)
+  const filteredGood=await fetch(published.url).then(r=>r.text())
+  time+=3_600_000
+  await waitFor(async()=>((await get()).lastAttemptAt===new Date(time).toISOString()))
+  assert.equal((await get()).refreshStatus,'error')
+  assert.equal(await fetch(published.url).then(r=>r.text()),filteredGood)
+  assert.equal((await call('settings',defaults)).status,200)
+  const state=await call('state').then(r=>r.json())
+  assert.equal((await call('publications/'+state.publications[0].id+'/remove',{})).status,200)
+  // A source disabled while a scheduled fetch is in flight must not commit its new nodes.
+  let release=()=>{}
+  hold=new Promise<void>(resolve=>{release=resolve})
+  time+=3_600_000
+  await waitFor(()=>attempts===4)
+  assert.equal((await call(route+'/toggle',{})).status,200)
+  hold=undefined;release()
+  time+=24*3_600_000
+  await delay(50)
+  assert.equal(attempts,4)
+  assert.equal((await get()).count,4)
+  assert.equal((await get()).nextRefreshAt,null)
+  assert.equal((await call(route+'/toggle',{})).status,200)
+  await close()
+  time+=3_600_000
+  app=createApp(opts);await open();await login()
+  await waitFor(async()=>((await get()).count===1))
+  assert.equal(attempts,5)
+  assert.equal((await get()).refreshStatus,'ok')
+  assert.equal((await get()).refreshMinutes,60)
+  assert.equal((await call(route+'/schedule',{minutes:0})).status,200)
+  time+=24*3_600_000
+  await delay(40)
+  assert.equal(attempts,5)
 })

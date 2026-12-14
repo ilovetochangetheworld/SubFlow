@@ -122,7 +122,7 @@ export function readSettings(input:unknown):Settings {
   ensure(r.success,'设置无效：请检查策略组名称、规则类型及匹配值')
   return r.data
 }
-export function compile(sources:{id:string;nodes:NodeIR[]}[],rawSettings:Settings=defaults){
+export function compile(sources:{id:string;nodes:NodeIR[]}[],rawSettings:Settings=defaults,catalogRules:readonly RuleIR[]=[]){
   const settings=readSettings(rawSettings)
   const names=new Set([settings.group.toLowerCase()])
   const seen=new Set<string>(), proxies:NodeIR[]=[], origin:string[]=[], warnings:string[]=[]
@@ -143,7 +143,7 @@ export function compile(sources:{id:string;nodes:NodeIR[]}[],rawSettings:Setting
   if(duplicateCount)warnings.push('已合并 '+duplicateCount+' 个重复节点')
   if(proxies.some(n=>!n.tls))warnings.push('包含未启用 TLS 的节点，请确认符合预期。')
   if(!proxies.length)warnings.push('没有符合条件的可用节点，不能发布或导出。')
-  const custom=settings.rules.map(r=>r.type+','+r.value+','+(r.target==='PROXY'?settings.group:r.target)+(r.type==='IP-CIDR'?',no-resolve':''))
+  const custom=[...settings.rules,...catalogRules].map(r=>r.type+','+r.value+','+(r.target==='PROXY'?settings.group:r.target)+(r.type==='IP-CIDR'?',no-resolve':''))
   const rules=[...custom,...templates[settings.template].map(r=>r==='MATCH,PROXY'?'MATCH,'+settings.group:r)]
   const config:ConfigIR={mode:'rule','allow-lan':false,'mixed-port':7890,proxies,
     'proxy-groups':[{name:settings.group,type:'select',proxies:proxies.map(n=>n.name)}],rules}

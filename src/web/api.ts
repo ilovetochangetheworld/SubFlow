@@ -1,5 +1,6 @@
 import type { Settings, RuleIR as Rule } from '../core/index'
 export type { Settings, Rule }
+export type RefreshInterval = 0 | 60 | 360 | 1440
 export type Source = {
   id: string
   kind: 'local' | 'remote'
@@ -7,11 +8,17 @@ export type Source = {
   count: number
   enabled: boolean
   updatedAt: string
+  refreshMinutes?: RefreshInterval
+  lastAttemptAt?: string | null
+  refreshStatus?: 'never' | 'ok' | 'error'
+  nextRefreshAt?: string | null
 }
+export type RuleCatalog = { revision: number; enabled: boolean; updatedAt: string | null; rules: Rule[] }
 export type Workspace = {
   sources: Source[]
   publications: Pick<Source, 'id' | 'name' | 'updatedAt' | 'count'>[]
   settings: Settings
+  ruleCatalog: RuleCatalog
   nodes: { name: string; server: string; port: number; network: string; tls: boolean; sourceId?: string }[]
   warnings: string[]
   yaml: string

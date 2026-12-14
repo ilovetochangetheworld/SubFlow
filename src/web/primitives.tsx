@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowRight, CircleAlert, CircleCheck, Info, X } from 'lucide-react'
+import { ArrowRight, CircleAlert, CircleCheck, Info, LoaderCircle, X } from 'lucide-react'
 
 export function Brand() {
   return <span className="brand"><img src={new URL('./mark.svg', import.meta.url).href} width="32" height="32" alt="" />SubFlow</span>
@@ -19,15 +19,26 @@ export function Empty({ title, note, action, onClick }: { title: string; note: s
   return <div className="empty"><div className="empty-glyph" aria-hidden="true"><i/><i/><i/></div><h3>{title}</h3><p>{note}</p>
     {action && <button className="secondary" onClick={onClick}>{action}<ArrowRight size={15}/></button>}</div>
 }
-export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Loading({ title, note }: { title: string; note: string }) {
+  return <div className="loading" role="status"><LoaderCircle className="spin" size={20}/><div><strong>{title}</strong><small>{note}</small></div></div>
+}
+export function Modal({ title, close, children, busy = false, roomy = false }: { title: string; close: () => void; children: ReactNode; busy?: boolean; roomy?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const node = dialog.current
+    const previous = document.activeElement
     node?.showModal()
-    return () => node?.close()
+    return () => {
+      node?.close()
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && previous instanceof HTMLElement && previous.isConnected) {
+          previous.focus({ preventScroll: true })
+        }
+      })
+    }
   }, [])
-  return <dialog ref={dialog} aria-label={title} onCancel={e => { e.preventDefault(); close() }}>
-    <div className="pane-head"><h2>{title}</h2><button className="icon" aria-label="关闭" onClick={close}><X size={19}/></button></div>
+  return <dialog ref={dialog} className={roomy ? 'roomy' : undefined} aria-label={title} onCancel={e => { e.preventDefault(); if (!busy) close() }}>
+    <div className="pane-head"><h2>{title}</h2><button className="icon" aria-label="关闭" disabled={busy} onClick={close}><X size={19}/></button></div>
     <div className="pad stack">{children}</div>
   </dialog>
 }

@@ -17,7 +17,8 @@
   "check": "npm run typecheck && npm run lint && npm test && npm run coverage && npm run build",
   "setup": "node scripts/setup.mjs",
   "kernel": "node --experimental-strip-types scripts/check-mihomo.mjs",
-  "e2e": "node --experimental-strip-types scripts/e2e.mjs"
+  "e2e": "node --experimental-strip-types scripts/e2e.mjs",
+  "docker:smoke": "node scripts/docker-smoke.mjs"
  },
  "dependencies": {
   "ipaddr.js": "^2.5.0",

@@ -74,3 +74,9 @@ Private, single-admin VMess-to-Mihomo beta. With Node 24 and npm, run the four s
 Remote import is disabled unless the administrator sets exact approved HTTPS hostnames in SUBFLOW_UPSTREAMS. Only uncompressed UTF-8 input up to 512 KiB is accepted. Refresh is manual by default; opted-in sources can run on a 1/6/24-hour cadence. Failures retain the last good data. Isolate outbound networking and disable request-path logging before any reverse-proxy deployment. Use separate installations for separate users. Do not expose this beta publicly. The optional Docker instructions use an independent volume; Workers is not supported. Run npm run check to reproduce the local quality gate; the separate kernel command tests synthetic files with a trusted local Mihomo executable, not endpoint connectivity.
 
 Browser E2E: run `npm run build`, then `npx playwright install chromium` and `npm run e2e`. Alternatively set CHROMIUM to a trusted local executable. The synthetic test uses temporary in-memory workspaces and only loopback app traffic at 1440 and 390 px. No user credentials, screenshots or traces are needed.
+
+### 国内直连 / 海外代理（可选）
+
+规则中心可选择「国内直连 / 海外代理」。自定义规则、已启用的管理员规则库优先；随后是局域网 / 回环直连、MetaCubeX 中国大陆域名和 IP 规则直连、其余走代理。IP 规则不为匹配专门触发 DNS 查询；第三方数据是分类参考，不保证覆盖每个国内服务或区分所有专线和共享 CDN。
+
+配置只引用上游的固定版本，不内嵌、不镜像、不自动追随 `latest`，也不会把订阅或节点凭据发送给规则源。规则文件由 Mihomo 客户端经配置中的代理组下载，初次需要节点和上游可达。SubFlow 的本地检查器遇到外部规则时提示无法判定，不伪造命中结果。切换模板前会提示已有发布链接的配置会随之更新；不切换则现有导出和链接保持不变。详见[规则来源与验证](docs/CHINA-RULES.md)。

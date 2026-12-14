@@ -49,7 +49,7 @@ export function Groups() {
 
 const emptyRule: Rule = { type: 'DOMAIN-SUFFIX', value: '', target: 'PROXY' }
 const ruleNames = { 'DOMAIN-SUFFIX':'域名后缀', DOMAIN:'完整域名', 'DOMAIN-KEYWORD':'域名关键词', 'IP-CIDR':'IPv4 网段' }
-const explanations = { balanced: '本地地址直连，其他走代理', global: '未匹配流量走代理', direct: '未匹配流量直连' }
+const explanations = { balanced: '本地地址直连，其他走代理', china: 'MetaCubeX 中国大陆域名和 IP 规则，其余走代理', global: '未匹配流量走代理', direct: '未匹配流量直连' }
 
 function ipv4(s: string) {
   const parts = s.split('.')
@@ -80,7 +80,13 @@ function Inspector() {
   const custom = data.settings.rules.map(r => [r.type,r.value,r.target].join(','))
   const catalog = data.ruleCatalog?.enabled ? data.ruleCatalog.rules.map(r => [r.type,r.value,r.target].join(',')) : []
   const lines = [...custom, ...catalog, ...templates[data.settings.template]]
-  const idx = lines.findIndex(line => matchRule(q,line))
+  // External data is only loaded by Mihomo, not by this browser inspector.
+  // A potential external hit before MATCH prevents a definite local verdict.
+  const idx = lines.findIndex(line => {
+    const [kind, name] = line.split(',')
+    if (kind === 'RULE-SET') return ipv4(q) !== null ? name === 'subflow-cn-ips' : name === 'subflow-cn-domains'
+    return matchRule(q,line)
+  })
   const hit = lines[idx]?.split(',')
   const target = hit?.[hit[0] === 'MATCH' ? 1 : 2] as Rule['target']
   const origin = idx < custom.length ? '自定义规则 ' + (idx + 1)
@@ -88,7 +94,9 @@ function Inspector() {
     : hit?.[0] === 'MATCH' ? '兜底规则' : '模板规则 ' + (idx + 1 - custom.length - catalog.length)
   return <Pane title="规则检查器" action={<span className="badge">本地推演</span>}>
     <div className="pad stack"><label>域名或 IPv4 地址<input placeholder="www.example.org" value={value} onChange={e => setValue(e.target.value)} autoComplete="off" spellCheck={false}/></label>
-      {q && (valid && hit ? <Tip kind="ok"><b>{origin} · {targetNames[target]}</b><br/>{hit[0]} {hit[0] !== 'MATCH' && hit[1]}</Tip> : <Tip kind="warn">请输入域名或 IPv4 地址，不带协议、路径或端口。</Tip>)}
+      {q && (valid && hit ? hit[0] === 'RULE-SET'
+        ? <Tip kind="warn">需由 Mihomo 查询已下载的第三方规则集；这里不判断是否直连。</Tip>
+        : <Tip kind="ok"><b>{origin} · {targetNames[target]}</b><br/>{hit[0]} {hit[0] !== 'MATCH' && hit[1]}</Tip> : <Tip kind="warn">请输入域名或 IPv4 地址，不带协议、路径或端口。</Tip>)}
       <p>仅按已保存规则推演首个命中项，不发起 DNS 查询或网络连接。客户端的实际结果以运行环境为准。</p></div>
   </Pane>
 }
@@ -157,6 +165,13 @@ export function Rules() {
   const [ruleError, setRuleError] = useState('')
   const [catalogOpen, setCatalogOpen] = useState(false)
   const update = (list: Rule[], showError?: (message: string) => void) => save({ ...options, rules: list }, '分流规则已保存。', undefined, showError)
+  function selectTemplate(id: Settings['template']) {
+    if (id === options.template) return
+    const action = () => { void save({ ...options, template: id }, '已切换分流模板。') }
+    if ((id === 'china' || options.template === 'china') && data.publications.length) {
+      confirm('切换已发布配置的分流模板？', '已有私有订阅链接将在客户端刷新后应用新规则。', action)
+    } else action()
+  }
   function openEditor(index: number) {
     setRule(index < 0 ? emptyRule : rules[index]); setRuleError(''); setEdit(index)
   }
@@ -168,9 +183,11 @@ export function Rules() {
   return <div className="stack">
     <Pane title="分流模板" action={<button className="link" onClick={() => go('groups')}>策略组 · {masked(options.group)}<ChevronRight size={15}/></button>}>
       <div className="cards pad">{(Object.keys(templateNames) as Settings['template'][]).map(id =>
-        <button className="template" key={id} disabled={busy} aria-pressed={id === options.template} onClick={() => save({ ...options, template: id }, '已切换分流模板。')}>
+        <button className="template" key={id} disabled={busy} aria-pressed={id === options.template} onClick={() => selectTemplate(id)}>
           <strong>{templateNames[id]}{id === options.template && <Check size={16}/>}</strong><small>{explanations[id]}</small>
-        </button>)}</div></Pane>
+        </button>)}</div>
+      {options.template === 'china' && <div className="pad"><Tip kind="info">由 Mihomo 客户端通过当前代理组下载固定版本的 MetaCubeX 规则集。首次使用需要代理节点可用；SubFlow 不下载这些规则，也不会把订阅发给第三方。</Tip></div>}
+    </Pane>
     <div className="priority" role="group" aria-label="规则优先顺序"><strong>匹配顺序</strong>
       <span><b>01</b> 自定义</span><ChevronRight size={12}/><span><b>02</b> 规则库{catalog?.enabled ? '' : '（关闭）'}</span><ChevronRight size={12}/><span><b>03</b> 模板及兜底</span>
     </div>

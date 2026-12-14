@@ -25,7 +25,7 @@ export const ruleSchema = z.strictObject({
 export const settingsSchema = z.strictObject({
   filter:z.string().trim().max(80).regex(plain),
   prefix:z.string().max(32).regex(plain).refine(s=>!s.includes(',')),
-  template:z.enum(['balanced','global','direct']),
+  template:z.enum(['balanced','china','global','direct']),
   group:label.refine(s=>!reserved.test(s)),
   rules:z.array(ruleSchema).max(200)
 })
@@ -33,8 +33,17 @@ export type Settings=z.infer<typeof settingsSchema>
 export type RuleIR=z.infer<typeof ruleSchema>
 export type PolicyIR={name:string;type:'select';proxies:string[]}
 export const defaults: Settings={filter:'',prefix:'',template:'balanced',group:'Proxy',rules:[]}
+const localRules=['DOMAIN-SUFFIX,local,DIRECT','DOMAIN-SUFFIX,localhost,DIRECT','IP-CIDR,10.0.0.0/8,DIRECT,no-resolve','IP-CIDR,172.16.0.0/12,DIRECT,no-resolve','IP-CIDR,192.168.0.0/16,DIRECT,no-resolve','IP-CIDR,127.0.0.0/8,DIRECT,no-resolve','IP-CIDR6,::1/128,DIRECT,no-resolve','IP-CIDR6,fc00::/7,DIRECT,no-resolve']
+export const chinaRulesRevision='113ba83fab9e7ac20a4ea7608764270ec7baa662'
+const chinaRulesBase='https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/'+chinaRulesRevision+'/geo/'
+export const chinaRuleSets={
+  'subflow-cn-domains':{behavior:'domain', url:chinaRulesBase+'geosite/cn.mrs'},
+  'subflow-cn-ips':{behavior:'ipcidr', url:chinaRulesBase+'geoip/cn.mrs'}
+} as const
+type RuleProvider={type:'http';format:'mrs';behavior:'domain'|'ipcidr';url:string;path:string;interval:number;proxy:string}
 export const templates={
-  balanced:['DOMAIN-SUFFIX,local,DIRECT','DOMAIN-SUFFIX,localhost,DIRECT','IP-CIDR,10.0.0.0/8,DIRECT,no-resolve','IP-CIDR,172.16.0.0/12,DIRECT,no-resolve','IP-CIDR,192.168.0.0/16,DIRECT,no-resolve','IP-CIDR,127.0.0.0/8,DIRECT,no-resolve','IP-CIDR6,::1/128,DIRECT,no-resolve','IP-CIDR6,fc00::/7,DIRECT,no-resolve','MATCH,PROXY'],
+  balanced:[...localRules,'MATCH,PROXY'],
+  china:[...localRules,'RULE-SET,subflow-cn-domains,DIRECT','RULE-SET,subflow-cn-ips,DIRECT,no-resolve','MATCH,PROXY'],
   global:['MATCH,PROXY'], direct:['MATCH,DIRECT']
 }
 export const ClientCapabilities = {mihomo:{protocols:['vmess'],networks:['tcp','ws','grpc'],ciphers:['auto','aes-128-gcm','chacha20-poly1305','none','zero']}}
@@ -54,7 +63,7 @@ export type NodeIR={
   cipher:string; network:'tcp'|'ws'|'grpc'; tls:boolean; servername?:string; alpn?:string[]; 'client-fingerprint'?:string;
   'ws-opts'?:{path:string;headers?:{Host:string}}; 'grpc-opts'?:{'grpc-service-name':string}
 }
-export type ConfigIR={mode:'rule';'allow-lan':false;'mixed-port':number;proxies:NodeIR[];'proxy-groups':PolicyIR[];rules:string[]}
+export type ConfigIR={mode:'rule';'allow-lan':false;'mixed-port':number;proxies:NodeIR[];'proxy-groups':PolicyIR[];rules:string[];'rule-providers'?:Record<string,RuleProvider>}
 function fromBase64(text:string): string {
   const clean=text.replace(/[\r\n\t ]/g,'').replaceAll('-','+').replaceAll('_','/')
   ensure(/^[a-zA-Z0-9+/]+={0,2}$/.test(clean) && clean.length%4!==1, 'Base64 格式无效')
@@ -145,8 +154,14 @@ export function compile(sources:{id:string;nodes:NodeIR[]}[],rawSettings:Setting
   if(!proxies.length)warnings.push('没有符合条件的可用节点，不能发布或导出。')
   const custom=[...settings.rules,...catalogRules].map(r=>r.type+','+r.value+','+(r.target==='PROXY'?settings.group:r.target)+(r.type==='IP-CIDR'?',no-resolve':''))
   const rules=[...custom,...templates[settings.template].map(r=>r==='MATCH,PROXY'?'MATCH,'+settings.group:r)]
+  const ruleProviders:Record<string,RuleProvider>|undefined=settings.template==='china'
+    ? Object.fromEntries(Object.entries(chinaRuleSets).map(([name, rule])=>[name,{
+      ...rule, type:'http', format:'mrs', path:'./ruleset/'+name+'-'+chinaRulesRevision.slice(0,12)+'.mrs',
+      interval:86400, proxy:settings.group
+    }])) : undefined
   const config:ConfigIR={mode:'rule','allow-lan':false,'mixed-port':7890,proxies,
-    'proxy-groups':[{name:settings.group,type:'select',proxies:proxies.map(n=>n.name)}],rules}
+    'proxy-groups':[{name:settings.group,type:'select',proxies:proxies.map(n=>n.name)}],
+    ...(ruleProviders?{'rule-providers':ruleProviders}:{}),rules}
   return {config,warnings,duplicateCount,nodes:proxies.map((n,i)=>({name:n.name,server:n.server,port:n.port,network:n.network,tls:n.tls,sourceId:origin[i]}))}
 }
 export function visibleLabel(name:string, fallback:string, host?:string){

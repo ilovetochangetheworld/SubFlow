@@ -1,0 +1,53 @@
+/* SubFlow semantic tokens · native Figma companion values generated from this file */
+:root,[data-theme="light"] {
+  --sf-canvas: #F7F9FC;
+  --sf-surface: #FFFFFF;
+  --sf-ink: #172337;
+  --sf-muted: #5D6D84;
+  --sf-line: #E1E6EE;
+  --sf-primary: #2854D9;
+  --sf-primary-hover: #1B41B9;
+  --sf-on-primary: #FFFFFF;
+  --sf-active: #EAF0FF;
+  --sf-success: #087965;
+  --sf-success-bg: #E6F6F1;
+  --sf-warning: #A85B09;
+  --sf-warning-bg: #FFF3DE;
+  --sf-danger: #BE3345;
+  --sf-danger-bg: #FFF0F1;
+  --sf-focus: #2854D9;
+  --sf-control: #73839B;
+  --sf-shadow: 0 2px 5px rgba(23,35,55,.04);
+  --sf-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --sf-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --sf-radius-sm: 6px;
+  --sf-radius: 8px;
+  --sf-radius-lg: 12px;
+  --sf-space-1: 4px;
+  --sf-space-2: 8px;
+  --sf-space-3: 12px;
+  --sf-space-4: 16px;
+  --sf-space-5: 20px;
+  --sf-space-6: 24px;
+  --sf-space-8: 32px;
+}
+[data-theme="dark"] {
+  --sf-canvas: #0D1420;
+  --sf-surface: #151F2E;
+  --sf-ink: #EBF1FA;
+  --sf-muted: #A6B6CD;
+  --sf-line: #2B394C;
+  --sf-primary: #A9BDFF;
+  --sf-primary-hover: #C6D4FF;
+  --sf-on-primary: #102250;
+  --sf-active: #233661;
+  --sf-success: #6DDFC3;
+  --sf-success-bg: #123D39;
+  --sf-warning: #FFCB79;
+  --sf-warning-bg: #462F16;
+  --sf-danger: #FFADB9;
+  --sf-danger-bg: #481D2C;
+  --sf-focus: #A9BDFF;
+  --sf-control: #7F93B0;
+  --sf-shadow: 0 2px 5px rgba(0,0,0,.12);
+}

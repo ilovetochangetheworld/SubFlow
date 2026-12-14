@@ -231,3 +231,54 @@ test('opt-in refresh runs on time, retains last good data, pauses, and resumes s
   await delay(40)
   assert.equal(attempts,5)
 })
+
+test('independent URLs isolate source selection and rules, preserve legacy behavior and reject stale edits',async t=>{
+  const {port,origin}=await fixtureOrigin()
+  const password=randomBytes(20).toString('hex')
+  const sample=(n:number)=>'vmess://'+Buffer.from(JSON.stringify({v:'2',ps:'Fixture '+n,add:'node'+n+'.example.org',port:443,id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa'+n,net:'tcp',tls:'tls'})).toString('base64')
+  const app=createApp({origin,password,key:randomBytes(32),db:':memory:',hosts:new Set()})
+  app.listen(port,'127.0.0.1');await once(app,'listening')
+  t.after(()=>{app.closeAllConnections();app.close()})
+  let cookie=''
+  async function call(route:string,data?:unknown){
+    return fetch(origin+'/api/'+route,{method:data===undefined?'GET':'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(data)})
+  }
+  async function get(route:string){return (await call(route)).json()}
+  async function post(route:string,data:unknown){const r=await call(route,data);assert.equal(r.status,200);return r.json()}
+  cookie=(await call('login',{password})).headers.get('set-cookie')!.split(';')[0]
+  for(const n of [1,2,3])await post('sources',{kind:'local',name:'Source '+n,input:sample(n)})
+  const [s1,s2,s3]=(await get('state')).sources.map((s:{id:string})=>s.id)
+  const legacy=(await post('publications',{name:'Legacy'})).url
+  const a={sourceIds:[s1,s2],settings:{...defaults,template:'china'}}
+  const b={sourceIds:[s3],settings:{...defaults,template:'direct'}}
+  assert.equal((await call('publications',{name:'Invalid',profile:{...a,sourceIds:[s1,s1]}})).status,400)
+  const linkA=(await post('publications',{name:'A',profile:a})).url
+  const linkB=(await post('publications',{name:'B',profile:b})).url
+  assert.notEqual(linkA,linkB)
+  const fetchYaml=async(url:string)=>(await fetch(url)).text()
+  const [firstA,firstB,firstLegacy]=await Promise.all([linkA,linkB,legacy].map(fetchYaml))
+  assert.match(firstA,/node1\.example\.org/);assert.match(firstA,/node2\.example\.org/)
+  assert.doesNotMatch(firstA,/node3\.example\.org/);assert.match(firstA,/RULE-SET,subflow-cn-domains,DIRECT/)
+  assert.match(firstB,/node3\.example\.org/);assert.doesNotMatch(firstB,/node[12]\.example\.org/)
+  assert.match(firstB,/MATCH,DIRECT/)
+  const state=await get('state')
+  const [idA,idB]=state.publications.slice(1).map((p:{id:string})=>p.id)
+  assert.equal(JSON.stringify(state).includes(linkA),false)
+  assert.equal((await post('publications/'+idA+'/export',{})).yaml,firstA)
+  const change={name:'A edited',revision:1,profile:{sourceIds:[s2],settings:{...defaults,template:'global',rules:[{type:'DOMAIN',value:'exception.example.org',target:'REJECT'}]}}}
+  await post('publications/'+idA+'/update',change)
+  const modified=await fetchYaml(linkA)
+  assert.match(modified,/DOMAIN,exception\.example\.org,REJECT/)
+  assert.doesNotMatch(modified,/node1\.example\.org|rule-providers/)
+  assert.equal(await fetchYaml(linkB),firstB);assert.equal(await fetchYaml(legacy),firstLegacy)
+  assert.equal((await call('publications/'+idA+'/update',change)).status,400)
+  await post('settings',{...defaults,template:'direct'})
+  assert.match(await fetchYaml(legacy),/MATCH,DIRECT/)
+  assert.equal(await fetchYaml(linkB),firstB);assert.equal(await fetchYaml(linkA),modified)
+  await post('sources/'+s2+'/toggle',{})
+  assert.equal(await fetchYaml(linkA),modified)
+  assert.equal((await call('sources/'+s2+'/remove',{})).status,400)
+  const rotated=(await post('publications/'+idB+'/rotate',{})).url
+  assert.equal((await fetch(linkB)).status,404)
+  assert.equal(await fetchYaml(rotated),firstB);assert.equal(await fetchYaml(linkA),modified)
+})

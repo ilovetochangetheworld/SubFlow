@@ -15,7 +15,9 @@
   "test": "node --experimental-strip-types --test tests/*.test.ts",
   "coverage": "node --experimental-strip-types --experimental-test-coverage --test-coverage-include='src/core/*.ts' --test-coverage-lines=90 --test tests/core.test.ts",
   "check": "npm run typecheck && npm run lint && npm test && npm run coverage && npm run build",
-  "setup": "node scripts/setup.mjs"
+  "setup": "node scripts/setup.mjs",
+  "kernel": "node --experimental-strip-types scripts/check-mihomo.mjs",
+  "e2e": "node --experimental-strip-types scripts/e2e.mjs"
  },
  "dependencies": {
   "ipaddr.js": "^2.5.0",

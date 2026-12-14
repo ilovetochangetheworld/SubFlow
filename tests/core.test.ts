@@ -81,3 +81,28 @@ test('a node alias cannot echo endpoint/credential labels into projection or YAM
     assert.equal(view.proxies[0].name,view['proxy-groups'][0].proxies[0])
   }
 })
+test('China template injects pinned domain and IP providers only on opt-in',()=>{
+  const catalog=[{type:'DOMAIN' as const,value:'catalog.example.org',target:'DIRECT' as const}]
+  const options={...defaults,template:'china' as const,group:'Selected nodes',rules:[
+    {type:'DOMAIN' as const,value:'exception.example.org',target:'PROXY' as const}
+  ]}
+  const base=compile(fixture()).config
+  assert.equal(base['rule-providers'],undefined)
+  const cfg=compile(fixture(),options,catalog).config
+  assert.deepEqual(cfg.rules.slice(0,2),['DOMAIN,exception.example.org,Selected nodes','DOMAIN,catalog.example.org,DIRECT'])
+  assert.ok(cfg.rules.slice(2,-3).includes('IP-CIDR,192.168.0.0/16,DIRECT,no-resolve'))
+  assert.deepEqual(cfg.rules.slice(-3),['RULE-SET,subflow-cn-domains,DIRECT','RULE-SET,subflow-cn-ips,DIRECT,no-resolve','MATCH,Selected nodes'])
+  const sets=cfg['rule-providers']!
+  assert.deepEqual(Object.keys(sets),['subflow-cn-domains','subflow-cn-ips'])
+  assert.equal(sets['subflow-cn-domains'].behavior,'domain')
+  assert.equal(sets['subflow-cn-ips'].behavior,'ipcidr')
+  for(const s of Object.values(sets)){
+    assert.equal(s.proxy,'Selected nodes')
+    assert.equal(s.type,'http');assert.equal(s.format,'mrs')
+    assert.match(s.url,/^https:\/\/raw\.githubusercontent\.com\/MetaCubeX\/meta-rules-dat\/[a-f0-9]{40}\/geo\/(geoip|geosite)\/cn\.mrs$/)
+    assert.match(s.path,/^\.\/ruleset\/subflow-cn-(domains|ips)-[a-f0-9]{12}\.mrs$/)
+  }
+  assert.deepEqual(parse(produce(cfg)),cfg)
+  assert.deepEqual(parse(produce(cfg,true))['rule-providers'],sets)
+  assert.equal(compile(fixture(),{...options,template:'balanced'},catalog).config['rule-providers'],undefined)
+})

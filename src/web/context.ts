@@ -25,5 +25,5 @@ export function useWorkspace() {
   if (!value) throw new Error('工作区尚未载入')
   return value
 }
-export const templateNames = { balanced: '日常分流', global: '默认代理', direct: '默认直连' }
+export const templateNames = { balanced: '日常分流', china: '国内直连 / 海外代理', global: '默认代理', direct: '默认直连' }
 export const targetNames = { DIRECT: '直连', PROXY: '代理', REJECT: '拒绝' }

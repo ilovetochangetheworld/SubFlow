@@ -6,7 +6,8 @@ import type {Settings,NodeIR,RuleIR} from '../core/index.ts'
 export type RefreshMinutes=0|60|360|1440
 export type RefreshStatus='never'|'ok'|'error'
 export type Source={id:string; name:string;kind:'local'|'remote';nodes:NodeIR[];enabled:boolean;updatedAt:string;url?:string;refreshMinutes?:RefreshMinutes;refreshBaseAt?:string;lastAttemptAt?:string;refreshStatus?:RefreshStatus}
-export type Publication={id:string;name:string;updatedAt:string;hash:string}
+export type Profile={sourceIds:string[];settings:Settings}
+export type Publication={profile?:Profile;revision?:number;id:string;name:string;updatedAt:string;hash:string}
 export type Catalog={revision:number;enabled:boolean;updatedAt:string|null;rules:RuleIR[]}
 export const emptyCatalog=():Catalog=>({revision:0,enabled:false,updatedAt:null,rules:[]})
 export type State={sources:Source[];publications:Publication[];settings:Settings;ruleCatalog:Catalog}

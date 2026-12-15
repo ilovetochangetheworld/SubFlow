@@ -101,7 +101,7 @@ function Inspector() {
   </Pane>
 }
 
-function parseCatalog(text: string): Rule[] {
+export function parseCatalog(text: string): Rule[] {
   const rules: Rule[] = []
   text.split(/\r?\n/).forEach((line, i) => {
     if (!line.trim()) return
@@ -109,12 +109,12 @@ function parseCatalog(text: string): Rule[] {
     if (extra.length || !value || !Object.hasOwn(ruleNames, type) || !Object.hasOwn(targetNames, target)) {
       throw new Error('第 ' + (i + 1) + ' 行格式无效。请按“类型,匹配值,目标”填写。')
     }
-    if (rules.length >= 200) throw new Error('规则库最多支持 200 条规则。')
+    if (rules.length >= 200) throw new Error('最多支持 200 条规则。')
     rules.push({ type: type as Rule['type'], value, target: target as Rule['target'] })
   })
   return rules
 }
-const catalogText = (rules: Rule[]) => rules.map(r => [r.type, r.value, r.target].join(',')).join('\n')
+export const catalogText = (rules: Rule[]) => rules.map(r => [r.type, r.value, r.target].join(',')).join('\n')
 
 function CatalogEditor({ catalog, close }: { catalog: RuleCatalog; close: () => void }) {
   const { busy, mutate, reload, run } = useWorkspace()
@@ -168,8 +168,8 @@ export function Rules() {
   function selectTemplate(id: Settings['template']) {
     if (id === options.template) return
     const action = () => { void save({ ...options, template: id }, '已切换分流模板。') }
-    if ((id === 'china' || options.template === 'china') && data.publications.length) {
-      confirm('切换已发布配置的分流模板？', '已有私有订阅链接将在客户端刷新后应用新规则。', action)
+    if ((id === 'china' || options.template === 'china') && data.publications.some(p => !p.profile)) {
+      confirm('切换已发布配置的分流模板？', '跟随工作区的旧版链接将在客户端刷新后应用新规则，独立配置不受影响。', action)
     } else action()
   }
   function openEditor(index: number) {

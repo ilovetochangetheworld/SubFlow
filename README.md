@@ -19,7 +19,7 @@ npm start
 2. 解析并保存 → 代理节点：把输入保存在加密工作区。多次导入可聚合。筛选按名称或地址包含匹配，不区分大小写；前缀不改变连接参数。
 3. 规则中心：手动规则优先，其次是启用的管理员规则库，再到分流模板，最后 MATCH。规则库由管理员维护，每次成功保存获得新版本；冲突和无效更新不替换原版本。调整策略组和规则后保存。策略组为一个手选组，非多组编排。
 4. 配置预览 → 复制或下载：**完整 YAML 含连接凭据**，只保存在受信任设备。应用检查结构；Mihomo 语法验证是单独的离线测试，并非每次点击都运行内核。
-5. 发布管理：建立仅持有者可读的动态链接，**只显示一次**。所有活动链接都返回工作区的最新有效配置，包含后续更改，并非不可变的历史快照。轮换会使旧链接失效；撤销后停止新下载，不会删除已下载的副本。默认地址仅供同一设备使用。
+5. 发布管理：建立仅持有者可读的动态链接，**只显示一次**。新链接返回所选来源和这份独立配置的最新规则；旧链接仍返回工作区配置。链接不是不可变的历史快照。轮换会使旧链接失效；撤销后停止新下载，不会删除已下载的副本。默认地址仅供同一设备使用。
 
 ## 环境与运维
 
@@ -69,7 +69,7 @@ MIHOMO_BIN=/path/to/mihomo npm run kernel
 
 ## English quick start
 
-Private, single-admin VMess-to-Mihomo beta. With Node 24 and npm, run the four setup commands above. Read the generated `.env` **locally** and use its admin password at http://127.0.0.1:8787. Keep the encryption key separate from your data backup. Never share your environment file. For a safe trial choose 快速转换 → 载入示例 → 仅转换，不保存. This uses fake endpoints and does not persist the sample. 解析并保存 saves the source, then 代理节点 filters and prefixes names. In 规则中心, custom rules are matched before the optional local rule catalog and the selected preset; 策略组 renames the single manual group. 配置预览 masks credentials, but exports contain them. 发布管理 creates a bearer URL shown once; it always reflects current active sources and settings. Rotate or revoke it if disclosed.
+Private, single-admin VMess-to-Mihomo beta. With Node 24 and npm, run the four setup commands above. Read the generated `.env` **locally** and use its admin password at http://127.0.0.1:8787. Keep the encryption key separate from your data backup. Never share your environment file. For a safe trial choose 快速转换 → 载入示例 → 仅转换，不保存. This uses fake endpoints and does not persist the sample. 解析并保存 saves the source, then 代理节点 filters and prefixes names. In 规则中心, custom rules are matched before the optional local rule catalog and the selected preset; 策略组 renames the single manual group. 配置预览 masks credentials, but exports contain them. 发布管理 creates a bearer URL shown once; new links expose only their profile’s selected sources and rules; legacy links keep following the workspace. Rotate or revoke it if disclosed.
 
 Remote import is disabled unless the administrator sets exact approved HTTPS hostnames in SUBFLOW_UPSTREAMS. Only uncompressed UTF-8 input up to 512 KiB is accepted. Refresh is manual by default; opted-in sources can run on a 1/6/24-hour cadence. Failures retain the last good data. Isolate outbound networking and disable request-path logging before any reverse-proxy deployment. Use separate installations for separate users. Do not expose this beta publicly. The optional Docker instructions use an independent volume; Workers is not supported. Run npm run check to reproduce the local quality gate; the separate kernel command tests synthetic files with a trusted local Mihomo executable, not endpoint connectivity.
 
@@ -79,4 +79,10 @@ Browser E2E: run `npm run build`, then `npx playwright install chromium` and `np
 
 规则中心可选择「国内直连 / 海外代理」。自定义规则、已启用的管理员规则库优先；随后是局域网 / 回环直连、MetaCubeX 中国大陆域名和 IP 规则直连、其余走代理。IP 规则不为匹配专门触发 DNS 查询；第三方数据是分类参考，不保证覆盖每个国内服务或区分所有专线和共享 CDN。
 
-配置只引用上游的固定版本，不内嵌、不镜像、不自动追随 `latest`，也不会把订阅或节点凭据发送给规则源。规则文件由 Mihomo 客户端经配置中的代理组下载，初次需要节点和上游可达。SubFlow 的本地检查器遇到外部规则时提示无法判定，不伪造命中结果。切换模板前会提示已有发布链接的配置会随之更新；不切换则现有导出和链接保持不变。详见[规则来源与验证](docs/CHINA-RULES.md)。
+配置只引用上游的固定版本，不内嵌、不镜像、不自动追随 `latest`，也不会把订阅或节点凭据发送给规则源。规则文件由 Mihomo 客户端经配置中的代理组下载，初次需要节点和上游可达。SubFlow 的本地检查器遇到外部规则时提示无法判定，不伪造命中结果。切换工作区模板时，只会影响跟随工作区的旧链接。独立链接在发布管理中各自设置模板。详见[规则来源与验证](docs/CHINA-RULES.md)。
+
+### 一份配置，一条订阅 URL
+
+在「发布管理 → 新建发布」里勾选一个或多个**订阅来源**，为这份配置设置分流模板及自定义规则，然后生成私有 HTTPS URL。把 URL 作为远程配置导入 Clash Verge Rev 或其他 Mihomo 客户端，也可单独下载同一份 YAML。当前不支持在单个来源内逐个勾选节点。
+
+编辑独立配置不会换 URL，也不影响其他配置的规则或来源选择。若两份配置选了同一个来源，该来源刷新后的节点会同时更新。工作区的全局模板、自定义规则库、筛选和来源启停不控制独立配置；关闭远程来源仍暂停它的自动刷新。被发布配置引用的来源不能直接删除，须先解除引用。旧版 URL 保留原行为，不自动迁移。链接含访问权限，只会在创建或轮换时显示。

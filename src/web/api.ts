@@ -14,9 +14,11 @@ export type Source = {
   nextRefreshAt?: string | null
 }
 export type RuleCatalog = { revision: number; enabled: boolean; updatedAt: string | null; rules: Rule[] }
+export type Profile = { sourceIds: string[]; settings: Settings }
+export type Publication = Pick<Source, 'id' | 'name' | 'updatedAt' | 'count'> & { profile?: Profile; revision?: number }
 export type Workspace = {
   sources: Source[]
-  publications: Pick<Source, 'id' | 'name' | 'updatedAt' | 'count'>[]
+  publications: Publication[]
   settings: Settings
   ruleCatalog: RuleCatalog
   nodes: { name: string; server: string; port: number; network: string; tls: boolean; sourceId?: string }[]

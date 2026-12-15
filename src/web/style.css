@@ -249,3 +249,7 @@ dialog nav { padding:0 }
   .row.flexible .icon, .row.flexible .link { min-height:44px }
   .row.flexible .secondary { min-height:44px }
 }
+
+.profile-sources { min-width:0; margin:0; padding:10px 12px; border:1px solid var(--sf-line); border-radius:8px }
+.profile-sources legend { padding:0 4px }
+.profile-sources .check-line { overflow-wrap:anywhere }

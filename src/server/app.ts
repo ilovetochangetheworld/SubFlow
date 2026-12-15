@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs'
 import { resolve, extname } from 'node:path'
 import { randomBytes,createHash,timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import {compile,parseSource,demo,InputError,ensure,produce,readSettings,defaults,templates,maxBytes,visibleLabel,ruleSchema} from '../core/index.ts'
+import {compile,parseSource,demo,InputError,ensure,produce,readSettings,defaults,templates,maxBytes,visibleLabel,ruleSchema,settingsSchema} from '../core/index.ts'
 import {openStore} from './store.ts'
-import type {Source,State} from './store.ts'
+import type {Profile,Publication,Source,State} from './store.ts'
 import {allowedURL,fetchSource} from './remote.ts'
 
 const token=()=>randomBytes(32).toString('base64url')
@@ -17,8 +17,12 @@ const minutes=z.union([z.literal(0),z.literal(60),z.literal(360),z.literal(1440)
 const sourceForm=z.strictObject({kind:z.enum(['local','remote']),name:text,input:z.string().min(1),refreshMinutes:minutes.optional()})
 const scheduleForm=z.strictObject({minutes})
 const catalogForm=z.strictObject({revision:z.int().min(0),enabled:z.boolean(),rules:z.array(ruleSchema).max(200)})
+const sourceIds=z.array(z.string().regex(/^[a-f0-9]{24}$/)).min(1).max(32).refine(x=>new Set(x).size===x.length)
+const profileForm=z.strictObject({sourceIds,settings:settingsSchema})
+const publicationForm=z.strictObject({name:text,profile:profileForm.optional()})
+const updateForm=z.strictObject({name:text,profile:profileForm,revision:z.int().min(1)})
 const iso=(time:number)=>new Date(time).toISOString()
-const pathId=/^\/api\/(sources|publications)\/([a-f0-9]{24})\/(remove|refresh|schedule|toggle|rotate)$/
+const pathId=/^\/api\/(sources|publications)\/([a-f0-9]{24})\/(remove|refresh|schedule|toggle|rotate|update|export)$/
 function json(res:ServerResponse,value:unknown,status=200){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'})
   res.end(JSON.stringify(value))
@@ -36,6 +40,11 @@ async function body(req:IncomingMessage){
 function compileState(state:State){
   return compile(state.sources.filter(s=>s.enabled),state.settings,state.ruleCatalog.enabled?state.ruleCatalog.rules:[])
 }
+function compileProfile(state:State,profile:Profile){
+  const selected=profile.sourceIds.map(id=>state.sources.find(s=>s.id===id))
+  ensure(selected.every(s=>s!==undefined),'此订阅来源正在被已发布的独立配置使用。请先在发布管理中移除该来源。')
+  return compile(selected as Source[],profile.settings)
+}
 function refreshDue(source:Source,remoteEnabled:boolean){
   if(!remoteEnabled || source.kind!=='remote'||!source.enabled||!source.refreshMinutes)return null
   const base=Math.max(Date.parse(source.refreshBaseAt??source.updatedAt),Date.parse(source.lastAttemptAt??source.updatedAt))
@@ -50,15 +59,18 @@ function workspace(state:State,remoteEnabled:boolean){
       return {id:s.id,kind:s.kind,name:visibleLabel(s.name,'已隐藏的订阅'),count:s.nodes.length,enabled:s.enabled,updatedAt:s.updatedAt,
         ...(s.kind==='remote'?{refreshMinutes:s.refreshMinutes??0,lastAttemptAt:s.lastAttemptAt??null,refreshStatus:s.refreshStatus??'never',nextRefreshAt:due===null?null:iso(due)}:{})}
     }),
-    publications:state.publications.map(p=>({id:p.id,name:visibleLabel(p.name,'已隐藏的发布'),updatedAt:p.updatedAt,count})),
+    publications:state.publications.map(p=>({id:p.id,name:visibleLabel(p.name,'已隐藏的发布'),updatedAt:p.updatedAt,
+      count:p.profile?compileProfile(state,p.profile).nodes.length:count, ...(p.profile?{profile:p.profile,revision:p.revision??1}:{})})),
     settings:state.settings,ruleCatalog:state.ruleCatalog,nodes:output.nodes.map((n,i)=>({...n,name:visibleLabel(n.name,'节点 '+(i+1)+' · 隐藏',n.server),server:'••••••••'})),warnings:output.warnings,count,duplicateCount:output.duplicateCount,
     yaml:count?produce(output.config,true):''
   }
 }
-function actual(state:State){return produce(compileState(state).config)}
-function validateWorkspace(state:State){
-  const count=compileState(state).nodes.length
-  ensure(!state.publications.length||count>0,'此修改会使已发布配置没有可用节点。请先撤销发布或调整筛选。')
+function actual(state:State,p?:Publication){return produce((p?.profile?compileProfile(state,p.profile):compileState(state)).config)}
+function validateWorkspace(state:State,workspaceCount=compileState(state).nodes.length){
+  ensure(workspaceCount>0||!state.publications.some(p=>!p.profile),'此修改会使旧版发布没有可用节点。请先撤销旧版发布或调整筛选。')
+  for(const p of state.publications)if(p.profile){
+    ensure(compileProfile(state,p.profile).nodes.length>0,'此修改会使独立配置没有可用节点。请先调整发布配置。')
+  }
 }
 
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png','.ico':'image/x-icon'}
@@ -164,8 +176,10 @@ export function createApp(opts:Options){
       const link=path.slice(3)
       if(!/^[\w-]{43}$/.test(link))return json(res,{error:'链接不可用'},404)
       const {state}=store.read()
-      if(!state.publications.some(p=>p.hash===digest(link)))return json(res,{error:'链接不可用'},404)
-      const yaml=actual(state)
+      const hash=digest(link)
+      const publication=state.publications.find(p=>p.hash===hash)
+      if(!publication)return json(res,{error:'链接不可用'},404)
+      const yaml=actual(state,publication)
       res.writeHead(200,{'Content-Type':'application/yaml; charset=utf-8','Content-Disposition':'attachment; filename="subflow.yaml"'})
       res.end(yaml);return
     }
@@ -249,23 +263,32 @@ export function createApp(opts:Options){
     }else if(path==='/api/settings'){
       state.settings=readSettings(data)
     }else if(path==='/api/publications'){
-      const parsed=text.safeParse(data.name)
-      ensure(parsed.success,'请填写发布名称')
+      const parsed=publicationForm.safeParse(data)
+      ensure(parsed.success,'请填写发布名称并检查所选来源和规则。')
       ensure(state.publications.length<32,'最多可创建 32 条私有链接')
-      actual(state)
       link=token()
-      state.publications.push({id:id(),name:parsed.data,hash:digest(link),updatedAt:now()})
+      const entry={id:id(),...parsed.data,...(parsed.data.profile?{revision:1}:{}),hash:digest(link),updatedAt:now()}
+      actual(state,entry)
+      state.publications.push(entry)
     }else if(match?.[1]==='publications'){
       const entry=state.publications.find(p=>p.id===match[2])
       ensure(entry,'发布记录不存在，请刷新')
+      if(match[3]==='export')return json(res,{yaml:actual(state,entry)})
       if(match[3]==='remove')state.publications=state.publications.filter(p=>p.id!==entry.id)
       else if(match[3]==='rotate'){
-        actual(state)
+        actual(state,entry)
         link=token();entry.hash=digest(link);entry.updatedAt=now()
+      }else if(match[3]==='update'){
+        ensure(entry.profile,'旧版链接仍跟随工作区；请创建新的独立配置。')
+        const parsed=updateForm.safeParse(data)
+        ensure(parsed.success,'请填写发布名称并检查所选来源和规则。')
+        ensure(parsed.data.revision===(entry.revision??1),'独立配置已更新，请重新打开后再编辑。')
+        entry.name=parsed.data.name;entry.profile=parsed.data.profile;entry.revision=parsed.data.revision+1;entry.updatedAt=now()
+        actual(state,entry)
       }else throw new InputError('不支持的发布操作')
     }else return json(res,{error:'路径不存在'},404)
+    validateWorkspace(state)
     const rendered=workspace(state,remoteEnabled)
-    ensure(!state.publications.length || rendered.count>0,'此修改会使已发布配置没有可用节点。请先撤销发布或调整筛选。')
     ensure((sessions.get(sid)??0)>Date.now(),'会话已过期')
     store.write(rev,state)
     return json(res,link?{url:origin.origin+'/s/'+link}:rendered)
